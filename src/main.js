@@ -41,7 +41,7 @@ const dayName = (s) => 'יום ' + DAYS[parse(s).getDay()];
 
 /* ---------- state ---------- */
 let backend; let unsubs = []; let ready = false;
-const S = { user: null, family: null, members: [], error: null, foods: [], meals: [], plans: [], tab: 'week', day: iso(new Date()), view: 'day', q: '', open: readOpen(), sheets: [] };
+const S = { user: null, family: null, members: [], error: null, foods: [], meals: [], plans: [], tab: 'week', day: iso(new Date()), view: 'day', mode: 'plan', q: '', open: readOpen(), sheets: [] };
 function readOpen() { try { const a = JSON.parse(localStorage.getItem('platemate-open')); return Array.isArray(a) ? a : []; } catch { return []; } }
 function setOpen(a) { S.open = a; try { localStorage.setItem('platemate-open', JSON.stringify(a)); } catch { /* storage unavailable */ } }
 const food = (id) => S.foods.find((f) => f.id === id);
@@ -59,10 +59,13 @@ function entryN(e) {
   if (e.foodId) return foodN(food(e.foodId), e.grams);
   const n = mealN(meal(e.mealId)); KEYS.forEach((k) => { n[k] *= e.servings || 1; }); return n;
 }
-const planId = (d) => `${S.user.uid}_${d}`;
-const plan = (d) => S.plans.find((p) => p.id === planId(d));
-const slot = (d, t) => (plan(d)?.slots?.[t] || []).filter((e) => (e.foodId ? food(e.foodId) : meal(e.mealId)));
-const dayN = (d) => sum(TYPES.flatMap(([t]) => slot(d, t).map(entryN)));
+// Each day has up to two documents: the suggested menu ('plan') and what was really eaten ('real').
+const planId = (d, m = S.mode) => `${S.user.uid}_${d}${m === 'real' ? '_real' : ''}`;
+const plan = (d, m = S.mode) => S.plans.find((p) => p.id === planId(d, m));
+const slot = (d, t, m = S.mode) => (plan(d, m)?.slots?.[t] || []).filter((e) => (e.foodId ? food(e.foodId) : meal(e.mealId)));
+const hasDay = (d, m = S.mode) => TYPES.some(([t]) => slot(d, t, m).length);
+const dayN = (d, m = S.mode) => sum(TYPES.flatMap(([t]) => slot(d, t, m).map(entryN)));
+const minePlan = (p) => { const kind = p.kind === 'real' ? 'real' : 'plan'; return { ...p, kind, uid: S.user.uid, id: planId(p.date, kind) }; };
 
 function macros(n) {
   const cal = [n.protein * 4, n.carbs * 4, n.fat * 9]; const all = cal[0] + cal[1] + cal[2];
@@ -82,7 +85,7 @@ function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add
 const oops = () => toast('השמירה לא הצליחה. כדאי לבדוק חיבור ולנסות שוב.');
 function save(coll, o) { S[coll] = [...S[coll].filter((x) => x.id !== o.id), o]; backend.put(coll, clone(o)).catch(oops); }
 function remove(coll, id) { S[coll] = S[coll].filter((x) => x.id !== id); backend.del(coll, id).catch(oops); }
-function savePlan(d, slots) { save('plans', { id: planId(d), uid: S.user.uid, date: d, slots }); }
+function savePlan(d, slots) { save('plans', { id: planId(d), uid: S.user.uid, date: d, kind: S.mode, slots }); }
 function editSlots(d, fn) { const s = clone(plan(d)?.slots || {}); TYPES.forEach(([t]) => { s[t] ||= []; }); fn(s); savePlan(d, s); }
 
 /* ---------- pages ---------- */
@@ -134,24 +137,28 @@ const entryName = (e) => (e.foodId ? food(e.foodId) : meal(e.mealId))?.name || '
 const entrySub = (e) => (e.foodId ? amount(food(e.foodId), e) : e.servings && e.servings !== 1 ? `${fmt(e.servings)} מנות` : meal(e.mealId).items.map((i) => food(i.foodId)?.name).filter(Boolean).join(', '));
 function pageWeek() {
   const ws = weekStart(S.day); const days = DAYS.map((_, i) => addDays(ws, i)); const today = iso(new Date());
-  const totals = days.map(dayN); const filled = totals.filter((n, i) => TYPES.some(([t]) => slot(days[i], t).length));
+  const totals = days.map((d) => dayN(d)); const filled = totals.filter((n, i) => hasDay(days[i])); const real = S.mode === 'real';
   const nav = `<div class="head"><h1>התפריט שלי</h1>${ws !== weekStart(today) ? '<button class="btn" data-a="today">השבוע</button>' : ''}</div>
+  <div class="seg mode ${S.mode}" role="group" aria-label="סוג התפריט">${[['plan', 'מוצע'], ['real', 'בפועל']].map(([m, l]) => `<button class="${S.mode === m ? 'on' : ''}" aria-pressed="${S.mode === m}" data-a="mode" data-v="${m}">${l}</button>`).join('')}</div>
   <div class="weeknav"><button class="icon" data-a="week" data-n="-7" aria-label="שבוע קודם">${ic('prev')}</button><b class="num"><bdi>${dm(ws)}</bdi> עד <bdi>${dm(days[6])}</bdi></b><button class="icon" data-a="week" data-n="7" aria-label="שבוע הבא">${ic('next')}</button></div>
   <div class="seg"><button class="${S.view === 'day' ? 'on' : ''}" data-a="view" data-v="day">יום</button><button class="${S.view === 'week' ? 'on' : ''}" data-a="view" data-v="week">כל השבוע</button></div>`;
-  const prevHas = days.some((d) => TYPES.some(([t]) => slot(addDays(d, -7), t).length));
+  const prevHas = !real && days.some((d) => hasDay(addDays(d, -7)));
   const copyWeek = !filled.length && prevHas ? '<button class="btn" data-a="copy-week">העתקת השבוע הקודם</button>' : '';
   if (S.view === 'week') {
-    return nav + (filled.length ? `<p class="center muted num" style="margin-bottom:12px">ממוצע ליום מתוכנן: <b>${kc(sum(filled).kcal / filled.length)} קק״ל</b>, חלבון ${fmt(sum(filled).protein / filled.length)} ג׳</p>` : '')
+    return nav + (filled.length ? `<p class="center muted num" style="margin-bottom:12px">ממוצע ליום ${real ? 'שנרשם' : 'מתוכנן'}: <b>${kc(sum(filled).kcal / filled.length)} קק״ל</b>, חלבון ${fmt(sum(filled).protein / filled.length)} ג׳</p>` : '')
     + days.map((d, i) => `<section class="card wk"><header><button data-a="day" data-d="${d}">${dayName(d)} <span class="muted num">${dm(d)}</span></button><span class="kc num">${totals[i].kcal ? `${kc(totals[i].kcal)}<small>קק״ל</small>` : ''}</span></header>
-      ${TYPES.some(([t]) => slot(d, t).length) ? `<dl>${TYPES.filter(([t]) => slot(d, t).length).map(([t, l]) => `<dt>${l}</dt><dd>${slot(d, t).map((e) => esc(entryName(e))).join(' + ')}</dd>`).join('')}</dl>` : `<button class="btn plain" data-a="day" data-d="${d}">תכנון היום הזה</button>`}</section>`).join('')
+      ${hasDay(d) ? `<dl>${TYPES.filter(([t]) => slot(d, t).length).map(([t, l]) => `<dt>${l}</dt><dd>${slot(d, t).map((e) => esc(entryName(e))).join(' + ')}</dd>`).join('')}</dl>` : `<button class="btn plain" data-a="day" data-d="${d}">${real ? 'רישום מה שאכלתי' : 'תכנון היום הזה'}</button>`}</section>`).join('')
     + `<div class="actions">${copyWeek}</div>`;
   }
-  const n = dayN(S.day); const has = TYPES.some(([t]) => slot(S.day, t).length);
+  const n = dayN(S.day); const has = hasDay(S.day);
+  const names = (es) => es.map(entryName).join(' + '); const left = real && TYPES.some(([t]) => !slot(S.day, t).length && slot(S.day, t, 'plan').length);
+  const hint = (t, es) => { const ps = real && !es.length ? slot(S.day, t, 'plan') : []; if (!ps.length) return ''; return `<div class="hint"><span class="small muted">מוצע: ${esc(names(ps))}</span><button class="btn" data-a="ate" data-t="${t}">אכלתי את זה</button></div>`; };
   return nav + `<div class="days">${days.map((d, i) => `<button class="day ${d === S.day ? 'on' : ''} ${d === today ? 'today' : ''}" data-a="day" data-d="${d}" aria-label="${dayName(d)} ${dm(d)}" ${d === S.day ? 'aria-current="date"' : ''}><small>${DSHORT[i]}</small><b class="num">${parse(d).getDate()}</b><small class="num">${totals[i].kcal ? kc(totals[i].kcal) : '·'}</small></button>`).join('')}</div>
-  <section class="card total"><div class="row"><h2>${dayName(S.day)}</h2><div class="num"><span class="big">${kc(n.kcal)}</span> קק״ל</div></div>${macros(n)}</section>
+  <section class="card total ${S.mode}"><div class="row"><h2>${dayName(S.day)}</h2><div class="num"><span class="big">${kc(n.kcal)}</span> קק״ל</div></div>${macros(n)}</section>
+  ${left ? '<button class="btn wide" style="margin-bottom:12px" data-a="ate-all">אכלתי הכול לפי המוצע</button>' : ''}
   ${TYPES.map(([t, l, c]) => { const es = slot(S.day, t); return `<section class="card slot"><header><i class="dot" style="background:${c}"></i><h3>${l}</h3>${es.length ? `<span class="muted num">${kc(sum(es.map(entryN)).kcal)} קק״ל</span>` : ''}<button class="icon" data-a="add-entry" data-t="${t}" aria-label="הוספה ל${l}">${ic('plus')}</button></header>
-    ${es.map((e) => `<button class="item" data-a="edit-entry" data-t="${t}" data-k="${esc(e.k)}"><span class="t"><b>${esc(entryName(e))}</b><br><span class="small muted num">${esc(entrySub(e))}</span></span><span class="num">${kc(entryN(e).kcal)}</span></button>`).join('')}</section>`; }).join('')}
-  <div class="actions">${has ? '<button class="btn" data-a="copy-day">העתקת היום לימים אחרים</button>' : ''}${copyWeek}</div>`;
+    ${es.map((e) => `<button class="item" data-a="edit-entry" data-t="${t}" data-k="${esc(e.k)}"><span class="t"><b>${esc(entryName(e))}</b><br><span class="small muted num">${esc(entrySub(e))}</span></span><span class="num">${kc(entryN(e).kcal)}</span></button>`).join('')}${hint(t, es)}</section>`; }).join('')}
+  <div class="actions">${has && !real ? '<button class="btn" data-a="copy-day">העתקת היום לימים אחרים</button>' : ''}${copyWeek}</div>`;
 }
 function pageFamily() {
   const fb = backend.mode === 'firebase';
@@ -259,6 +266,9 @@ function linkAmount(o, key, val, f) {
 const cleanItem = (i) => ({ ...i, grams: num(i.grams), qty: num(i.qty) || null });
 const badItem = (i) => !(i.grams > 0) || Number.isNaN(i.qty);
 
+// Copy the suggested entries of these meals into what was really eaten.
+function ate(ts) { editSlots(S.day, (sl) => ts.forEach((t) => { sl[t] = slot(S.day, t, 'plan').map((e) => ({ ...clone(e), k: newId() })); })); render(); }
+
 const YES = {
   delFood({ id }) {
     S.meals.filter((m) => m.items.some((i) => i.foodId === id)).forEach((m) => save('meals', { ...m, items: m.items.filter((i) => i.foodId !== id) }));
@@ -270,7 +280,7 @@ const YES = {
   async move() {
     const d = localData();
     try {
-      d.plans = d.plans.map((p) => ({ ...p, uid: S.user.uid, id: planId(p.date) })).filter((p) => !plan(p.date));
+      d.plans = d.plans.map(minePlan).filter((p) => !plan(p.date, p.kind));
       for (const c of LOCAL) await backend.putMany(c, d[c]);
       LOCAL.forEach((c) => localStorage.removeItem('myplate-' + c)); toast('הנתונים הועברו לחשבון');
     } catch { oops(); }
@@ -285,6 +295,8 @@ const ACT = {
   tab(d) { S.tab = d.t; render(); scrollTo(0, 0); },
   day(d) { S.day = d.d; S.view = 'day'; render(); scrollTo(0, 0); }, acc(d) { setOpen(S.open.includes(d.c) ? S.open.filter((c) => c !== d.c) : [...S.open, d.c]); $('#food-list').innerHTML = foodList(); $('#acc-' + d.c)?.focus({ preventScroll: true }); },
   view(d) { S.view = d.v; render(); },
+  mode(d) { S.mode = d.v; render(); },
+  ate(d) { ate([d.t]); toast('נרשם'); }, 'ate-all'() { ate(TYPES.map(([t]) => t).filter((t) => !slot(S.day, t).length)); toast('היום נרשם לפי המוצע'); },
   week(d) { S.day = addDays(S.day, +d.n); render(); }, today() { S.day = iso(new Date()); render(); },
   reload() { location.reload(); }, close, open(d) { open({ type: d.s, q: '' }); },
   'new-food'() { open({ type: 'find', q: top()?.q || '' }); },
@@ -343,7 +355,7 @@ const ACT = {
     try {
       const j = JSON.parse(s.text || ''); if (j.app !== 'myplate') throw 0;
       const ok = (a) => (Array.isArray(a) ? a.filter((x) => x && typeof x.id === 'string' && !x.id.includes('/')) : []);
-      const data = { foods: ok(j.foods).filter((f) => f.name), meals: ok(j.meals).filter((m) => m.name && Array.isArray(m.items)), plans: ok(j.plans).filter((p) => p.date && p.slots).map((p) => ({ ...p, uid: S.user.uid, id: planId(p.date) })) };
+      const data = { foods: ok(j.foods).filter((f) => f.name), meals: ok(j.meals).filter((m) => m.name && Array.isArray(m.items)), plans: ok(j.plans).filter((p) => p.date && p.slots).map(minePlan) };
       for (const c of Object.keys(data)) { const ids = new Set(data[c].map((x) => x.id)); S[c] = [...S[c].filter((x) => !ids.has(x.id)), ...data[c]]; await backend.putMany(c, data[c]); }
       close(); toast(`נטענו ${data.foods.length} רכיבים ו-${data.meals.length} ארוחות`);
     } catch { s.err = 'הטקסט הזה אינו גיבוי תקין של האפליקציה, או שהשמירה נכשלה.'; renderSheet(); }
@@ -398,7 +410,7 @@ function stop() { unsubs.forEach((u) => u()); unsubs = []; S.foods = []; S.meals
 function pendingToken() { try { return sessionStorage.getItem('pendingInvite'); } catch { return null; } }
 
 async function boot(kept) {
-  if (kept?.tab) { Object.assign(S, { tab: kept.tab, day: kept.day, view: kept.view, sheets: kept.sheets || [] }); }
+  if (kept?.tab) { Object.assign(S, { tab: kept.tab, day: kept.day, view: kept.view, mode: kept.mode || 'plan', sheets: kept.sheets || [] }); }
   const env = import.meta.env;
   if (location.pathname === '/join') { const t = new URLSearchParams(location.search).get('token'); if (t) try { sessionStorage.setItem('pendingInvite', t); } catch { /* storage unavailable */ } history.replaceState(null, '', '/'); }
   if (import.meta.env.MODE === 'single') {
@@ -436,5 +448,5 @@ function askJoin() {
   open({ type: 'confirm', title: 'הצטרפות למשפחה', text: 'הוזמנת למשפחה אחרת. להצטרף אליה? הרכיבים, הארוחות והתפריט שלך יועתקו לשם.', yes: 'הצטרפות', fn: 'join', arg: { token } });
 }
 const hot = window.claude?.hot;
-hot?.snapshot?.(() => ({ tab: S.tab, day: S.day, view: S.view, sheets: clone(S.sheets) }));
+hot?.snapshot?.(() => ({ tab: S.tab, day: S.day, view: S.view, mode: S.mode, sheets: clone(S.sheets) }));
 if (hot?.ready) hot.ready(boot); else boot(hot?.data);
