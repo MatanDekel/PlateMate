@@ -10,7 +10,7 @@ function toFood(p) {
   const name = p.product_name_he || p.product_name;
   if (!name || kcal === null) return null;
   return {
-    name: String(name), brand: String(Array.isArray(p.brands) ? p.brands[0] || '' : (p.brands || '').split(',')[0]).trim(),
+    name: String(name), brand: String(Array.isArray(p.brands) ? p.brands[0] || '' : (p.brands || '').split(',')[0]).replace(/^[a-z]{2}:/, '').trim(),
     kcal, protein: num(n.proteins_100g), carbs: num(n.carbohydrates_100g), fat: num(n.fat_100g), fiber: num(n.fiber_100g),
     unitGrams: num(p.serving_quantity) || null, unitName: 'יחידה',
     source: 'Open Food Facts', code: String(p.code || ''),
