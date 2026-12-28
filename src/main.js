@@ -95,7 +95,11 @@ function render() {
   <nav class="tabbar">${[['foods', 'רכיבים', 'food'], ['meals', 'ארוחות', 'meal'], ['week', 'תפריט', 'week'], ['family', 'משפחה', 'fam']].map(([t, l, i]) => `<button class="tab ${S.tab === t ? 'on' : ''}" data-a="tab" data-t="${t}" ${S.tab === t ? 'aria-current="page"' : ''}><span>${ic(i)}</span>${l}</button>`).join('')}</nav>`;
   if (focus && !S.sheets.length) { const el = document.getElementById(focus); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { /* not a text field */ } } }
 }
-const foodRow = (f, a, extra = '') => `<button class="item" data-a="${a}" data-id="${esc(f.id || '')}" ${extra}><span class="t"><b>${esc(f.name)}</b>${f.brand ? ` <span class="muted">${esc(f.brand)}</span>` : ''}<br><span class="small muted num">${f.kcal == null ? 'חסרים ערכים' : `חלבון ${fmt(f.protein || 0)} · פחמימות ${fmt(f.carbs || 0)} · שומן ${fmt(f.fat || 0)}`}</span></span><span class="kc num">${f.kcal == null ? '?' : kc(f.kcal)}<small>קק״ל ל-100 ג׳</small></span></button>`;
+// My own ingredients that are counted by a unit show values per unit; everything else shows per 100 g.
+function foodRow(f, a, extra = '') {
+  const per = f.id && f.unitGrams > 0 ? f.unitGrams : 100; const n = foodN(f, per); const unit = per === f.unitGrams && f.id;
+  return `<button class="item" data-a="${a}" data-id="${esc(f.id || '')}" ${extra}><span class="t"><b>${esc(f.name)}</b>${f.brand ? ` <span class="muted">${esc(f.brand)}</span>` : ''}<br><span class="small muted num">${f.kcal == null ? 'חסרים ערכים' : `חלבון ${fmt(n.protein)} · פחמימות ${fmt(n.carbs)} · שומן ${fmt(n.fat)}`}</span></span><span class="kc num">${f.kcal == null ? '?' : kc(n.kcal)}<small>קק״ל ${unit ? `ל${esc(f.unitName || 'יחידה')}` : 'ל-100 ג׳'}</small>${unit ? `<small>${fmt(f.unitGrams)} ג׳</small>` : ''}</span></button>`;
+}
 const mealRow = (m, a, extra = '') => `<button class="item" data-a="${a}" data-id="${esc(m.id)}" ${extra}><span class="t"><b>${esc(m.name)}</b><br><span class="small muted">${m.items.map((i) => food(i.foodId)?.name).filter(Boolean).map(esc).join(', ') || 'אין רכיבים'}</span></span><span class="kc num">${kc(mealN(m).kcal)}<small>קק״ל</small></span></button>`;
 const none = (t, p, btn) => `<div class="card empty"><img src="${ICON}" alt=""><h2>${t}</h2><p class="muted">${p}</p>${btn}</div>`;
 
