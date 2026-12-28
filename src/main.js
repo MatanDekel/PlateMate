@@ -252,6 +252,14 @@ const YES = {
   delMeal({ id }) { remove('meals', id); S.sheets = []; },
   copyWeek() { const ws = weekStart(S.day); for (let i = 0; i < 7; i++) { const d = addDays(ws, i); const p = plan(addDays(d, -7)); if (p) savePlan(d, clone(p.slots)); } },
   signout() { stop(); backend.signOut(); },
+  async move() {
+    const d = localData();
+    try {
+      d.plans = d.plans.map((p) => ({ ...p, uid: S.user.uid, id: planId(p.date) })).filter((p) => !plan(p.date));
+      for (const c of LOCAL) await backend.putMany(c, d[c]);
+      LOCAL.forEach((c) => localStorage.removeItem('myplate-' + c)); toast('הנתונים הועברו לחשבון');
+    } catch { oops(); }
+  },
   leave() { backend.leaveFamily().catch(oops); },
   async join({ token }) {
     const mine = { foods: S.foods, meals: S.meals, plans: S.plans.filter((p) => p.uid === S.user.uid) };
@@ -391,11 +399,19 @@ async function boot(kept) {
     if (prev === S.user.uid && unsubs.length) { render(); return; }
     stop(); if (kept?.sheets) { S.sheets = kept.sheets; kept = null; }
     const wait = new Set(['foods', 'meals', 'plans']);
-    const done = (c) => { if (!wait.delete(c) || wait.size) return; ready = true; if (!S.foods.length && !S.sheets.length) S.tab = 'foods'; render(); renderSheet(); hideLoader(); askJoin(); };
+    const done = (c) => { if (!wait.delete(c) || wait.size) return; ready = true; if (!S.foods.length && !S.sheets.length) S.tab = 'foods'; render(); renderSheet(); hideLoader(); askJoin(); askMove(); };
     const failed = () => { if (ready || !wait.size) return; hideLoader(); $('#app').innerHTML = `<main class="login"><img src="${ICON}" alt=""><h2>הנתונים עדיין לא נטענו</h2><p class="muted">כדאי לבדוק את החיבור לאינטרנט ולנסות שוב.</p><button class="btn primary" data-a="reload">ניסיון נוסף</button></main>`; };
     unsubs = [...wait].map((c) => backend.subscribe(c, (a) => { S[c] = a; if (ready) render(); done(c); }, failed));
     setTimeout(failed, 12000);
   });
+}
+// Data typed on this site before it was connected to Firebase stays in the browser: offer to move it once.
+const LOCAL = ['foods', 'meals', 'plans'];
+function localData() { try { return Object.fromEntries(LOCAL.map((c) => [c, JSON.parse(localStorage.getItem('myplate-' + c) || '[]')])); } catch { return null; } }
+function askMove() {
+  if (backend.mode !== 'firebase' || S.sheets.length) return;
+  const d = localData(); if (!d || !LOCAL.some((c) => d[c].length)) return;
+  open({ type: 'confirm', title: 'העברת נתונים', text: `במכשיר הזה נשמרו ${d.foods.length} רכיבים ו-${d.meals.length} ארוחות מלפני ההתחברות. להעביר אותם לחשבון?`, yes: 'העברה', fn: 'move' });
 }
 function askJoin() {
   const token = pendingToken(); if (!token || backend.mode !== 'firebase') return;
