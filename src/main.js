@@ -1,6 +1,7 @@
 import './style.css';
 import iconSvg from '../public/icon.svg?raw';
 import { CATALOG } from './catalog.js';
+import { CATS, catOf, guessCat } from './categories.js';
 import { createLocalBackend } from './backend-local.js';
 
 const ICON = 'data:image/svg+xml,' + encodeURIComponent(iconSvg);
@@ -25,6 +26,7 @@ const I = {
   week: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   fam: '<circle cx="9" cy="8" r="3.500"/><path d="M2.500 20c0-4 3-6 6.500-6s6.500 2 6.500 6M16 5a3.500 3.500 0 0 1 0 6.500M18 14.500c2.300.8 3.500 2.700 3.500 5.500"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>', plus: '<path d="M12 5v14M5 12h14"/>', next: '<path d="M15 5l-7 7 7 7"/>', prev: '<path d="M9 5l7 7-7 7"/>',
+  down: '<path d="M5 9l7 7 7-7"/>',
   del: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
 };
 const ic = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
@@ -39,7 +41,9 @@ const dayName = (s) => 'יום ' + DAYS[parse(s).getDay()];
 
 /* ---------- state ---------- */
 let backend; let unsubs = []; let ready = false;
-const S = { user: null, family: null, members: [], error: null, foods: [], meals: [], plans: [], tab: 'week', day: iso(new Date()), view: 'day', q: '', mq: '', sheets: [] };
+const S = { user: null, family: null, members: [], error: null, foods: [], meals: [], plans: [], tab: 'week', day: iso(new Date()), view: 'day', q: '', open: readOpen(), sheets: [] };
+function readOpen() { try { const a = JSON.parse(localStorage.getItem('platemate-open')); return Array.isArray(a) ? a : []; } catch { return []; } }
+function setOpen(a) { S.open = a; try { localStorage.setItem('platemate-open', JSON.stringify(a)); } catch { /* storage unavailable */ } }
 const food = (id) => S.foods.find((f) => f.id === id);
 const meal = (id) => S.meals.find((m) => m.id === id);
 const byName = (a, b) => a.name.localeCompare(b.name, 'he');
@@ -105,7 +109,13 @@ const none = (t, p, btn) => `<div class="card empty"><img src="${ICON}" alt=""><
 
 function foodList() {
   const l = S.foods.filter((f) => match(f, S.q)).sort(byName);
-  return l.length ? `<div class="card" style="padding-block:2px">${l.map((f) => foodRow(f, 'edit-food')).join('')}</div>` : `<p class="center muted">לא נמצא רכיב בשם הזה.</p>`;
+  if (!l.length) return '<p class="center muted">לא נמצא רכיב בשם הזה.</p>';
+  const searching = !!S.q.trim();
+  return CATS.map(([c, label, color]) => {
+    const fs = l.filter((f) => catOf(f) === c); if (!fs.length) return '';
+    const on = searching || S.open.includes(c);
+    return `<section class="card acc"><h2><button id="acc-${c}" data-a="acc" data-c="${c}" aria-expanded="${on}" aria-controls="accb-${c}" ${searching ? 'disabled' : ''}><i class="dot" style="background:${color}"></i><span>${label}</span><small class="num">${fs.length}</small>${searching ? '' : ic('down')}</button></h2><div id="accb-${c}" ${on ? '' : 'hidden'}>${on ? fs.map((f) => foodRow(f, 'edit-food')).join('') : ''}</div></section>`;
+  }).join('');
 }
 function pageFoods() {
   return `<div class="head"><h1>רכיבים</h1><button class="btn primary" data-a="new-food">${ic('plus')}רכיב חדש</button></div>
@@ -170,7 +180,7 @@ function renderSheet(fresh) {
 }
 const fld = (l, k, d, a = '') => `<label>${l}<input id="f-${k}" data-f="${k}" value="${esc(d[k] ?? '')}" ${a}></label>`;
 const NUM = 'inputmode="decimal" autocomplete="off"';
-const blankFood = (name = '') => ({ name, brand: '', base: '100', kcal: '', protein: '', carbs: '', fat: '', fiber: '', unitName: 'יחידה', unitGrams: '', defaultGrams: '', source: '' });
+const blankFood = (name = '') => ({ name, brand: '', base: '100', kcal: '', protein: '', carbs: '', fat: '', fiber: '', unitName: 'יחידה', unitGrams: '', defaultGrams: '', source: '', cat: '' });
 const draftFood = (f) => ({ ...blankFood(), ...Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v ?? ''])), base: '100' });
 const online = () => backend.mode !== 'artifact';
 
@@ -198,6 +208,7 @@ const SHEETS = {
   food: (s) => { const d = s.d; return { title: d.id ? 'עריכת רכיב' : 'פרטי הרכיב', tall: true, head: d.id ? `<button class="icon" data-a="del-food" aria-label="מחיקת הרכיב">${ic('del')}</button>` : '',
     body: `<div class="stackv">${s.err ? `<p class="err">${esc(s.err)}</p>` : ''}${d.source && !d.id ? `<p class="note">המקור: ${esc(d.source)}. כדאי להשוות לאריזה לפני ששומרים.</p>` : ''}
     <div class="grid2">${fld('שם', 'name', d)}${fld('חברה (לא חובה)', 'brand', d)}</div>
+    <label>סוג<select id="f-cat" data-f="cat">${CATS.map(([c, l]) => `<option value="${c}" ${c === (d.cat || guessCat(d.name)) ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
     ${fld('הערכים הם לכל כמה גרם?', 'base', d, NUM)}
     <div class="grid2">${fld('קלוריות', 'kcal', d, NUM)}${fld('חלבון (ג׳)', 'protein', d, NUM)}${fld('פחמימות (ג׳)', 'carbs', d, NUM)}${fld('שומן (ג׳)', 'fat', d, NUM)}${fld('סיבים (ג׳)', 'fiber', d, NUM)}</div>
     <div id="chk">${checkFood(d)}</div>
@@ -272,7 +283,8 @@ const YES = {
 };
 const ACT = {
   tab(d) { S.tab = d.t; render(); scrollTo(0, 0); },
-  day(d) { S.day = d.d; S.view = 'day'; render(); scrollTo(0, 0); }, view(d) { S.view = d.v; render(); },
+  day(d) { S.day = d.d; S.view = 'day'; render(); scrollTo(0, 0); }, acc(d) { setOpen(S.open.includes(d.c) ? S.open.filter((c) => c !== d.c) : [...S.open, d.c]); $('#food-list').innerHTML = foodList(); $('#acc-' + d.c)?.focus({ preventScroll: true }); },
+  view(d) { S.view = d.v; render(); },
   week(d) { S.day = addDays(S.day, +d.n); render(); }, today() { S.day = iso(new Date()); render(); },
   reload() { location.reload(); }, close, open(d) { open({ type: d.s, q: '' }); },
   'new-food'() { open({ type: 'find', q: top()?.q || '' }); },
@@ -291,8 +303,9 @@ const ACT = {
     const s = top(); const d = s.d; const v = Object.fromEntries([...KEYS, 'unitGrams', 'defaultGrams', 'base'].map((k) => [k, num(d[k])]));
     if (!d.name.trim()) s.err = 'חסר שם לרכיב.'; else if (Object.values(v).some(Number.isNaN)) s.err = 'אחד הערכים אינו מספר תקין.'; else if (!v.base) s.err = 'צריך למלא לכל כמה גרם הערכים.'; else s.err = '';
     if (s.err) { renderSheet(true); return; }
-    const o = { id: d.id || newId(), name: d.name.trim(), brand: d.brand.trim(), unitName: d.unitName, unitGrams: v.unitGrams || null, defaultGrams: v.defaultGrams || null, source: d.source || '' };
+    const o = { id: d.id || newId(), name: d.name.trim(), brand: d.brand.trim(), unitName: d.unitName, unitGrams: v.unitGrams || null, defaultGrams: v.defaultGrams || null, source: d.source || '', cat: d.cat || guessCat(d.name) };
     KEYS.forEach((k) => { o[k] = v[k] == null ? null : r2(v[k] * 100 / v.base); });
+    if (!S.open.includes(o.cat)) setOpen([...S.open, o.cat]);
     save('foods', o); afterSave('food', o);
   },
   'del-food'() { const { id, name } = top().d; const n = S.meals.filter((m) => m.items.some((i) => i.foodId === id)).length; open({ type: 'confirm', title: 'מחיקת רכיב', text: `למחוק את ${name}?` + (n ? ` הוא יוסר גם מ${n === 1 ? 'ארוחה אחת' : `-${n} ארוחות`} ומהתפריט.` : ' הוא יוסר גם מהתפריט.'), yes: 'מחיקה', danger: true, fn: 'delFood', arg: { id } }); },
@@ -363,7 +376,7 @@ document.addEventListener('keydown', (ev) => {
 });
 document.addEventListener('input', (ev) => {
   const t = ev.target; const s = top(); const d = t.dataset;
-  if (t.id === 'q') { S.q = t.value; $('#food-list').innerHTML = foodList(); } else if (!s) { /* page-level fields end here */ } else if (t.id === 'sq') { s.q = t.value; s.err = ''; paintFound(s); } else if (t.id === 'pq') { s.q = t.value; $('#pl').innerHTML = s.type === 'entry' && s.kind === 'meal' ? pickMeals(s) : pickFoods(s); } else if (d.f) { s.d[d.f] = t.value; if (s.type === 'food') $('#chk').innerHTML = checkFood(s.d); } else if (d.raw) s[d.raw] = t.value;
+  if (t.id === 'q') { S.q = t.value; $('#food-list').innerHTML = foodList(); } else if (!s) { /* page-level fields end here */ } else if (t.id === 'sq') { s.q = t.value; s.err = ''; paintFound(s); } else if (t.id === 'pq') { s.q = t.value; $('#pl').innerHTML = s.type === 'entry' && s.kind === 'meal' ? pickMeals(s) : pickFoods(s); } else if (d.f) { s.d[d.f] = t.value; if (s.type === 'food') { $('#chk').innerHTML = checkFood(s.d); if (d.f === 'name' && !s.d.cat) $('#f-cat').value = guessCat(s.d.name); } } else if (d.raw) s[d.raw] = t.value;
   else if (d.m) {
     const i = s.d.items[+d.x]; const f = food(i.foodId); const o = linkAmount(i, d.m, t.value, f);
     if (o) $(`#${o === 'qty' ? 'q' : 'g'}-${d.x}`).value = i[o];

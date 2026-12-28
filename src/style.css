@@ -29,6 +29,7 @@ label{display:block;font-weight:700;font-size:15px}label input,label select{marg
 .mac{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:15px;margin-top:8px}.mac span{display:inline-flex;align-items:center;gap:5px}.mac .dot{width:10px;height:10px}
 .p{background:#F59CA0}.c{background:#FFC27D}.f{background:#8FA8F0}
 .empty{text-align:center;padding:34px 20px}.empty img{width:92px;border-radius:22px;margin-bottom:12px}.empty p{margin:6px 0 16px}
+.acc{padding:0 14px}.acc h2{font-size:18px}.acc h2 button{display:flex;align-items:center;gap:10px;width:100%;min-height:56px;padding:0 2px;border:0;background:none;font-weight:700;font-size:18px;text-align:start;color:var(--text)}.acc h2 span{flex:1}.acc h2 small{font-weight:400;font-size:15px;color:var(--text-muted)}.acc h2 svg{color:var(--text-muted);transition:transform .15s}.acc [aria-expanded=true] svg{transform:rotate(180deg)}.acc>div{border-top:1px solid var(--line)}
 /* week */
 .weeknav{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
 .days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;margin-bottom:14px}
